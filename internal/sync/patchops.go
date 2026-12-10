@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/docToolchain/Bausteinsicht/internal/model"
@@ -67,4 +68,77 @@ func jsonEscapeString(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// ReverseSurgicallyPatchable reports whether every reverse (draw.io → model)
+// change in cs can be written to the JSONC file with comment-preserving in-place
+// edits: element field modifications and element additions only — no deletions
+// and no relationship changes, which still require a full Save.
+func ReverseSurgicallyPatchable(cs *ChangeSet) bool {
+	if len(cs.DrawioRelationshipChanges) > 0 {
+		return false
+	}
+	for _, ch := range cs.DrawioElementChanges {
+		switch ch.Type {
+		case Modified:
+			if ch.Field == "" {
+				return false
+			}
+		case Added:
+			// Insertable as a new object entry.
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// ApplyReverseSurgical writes the reverse element changes in cs to the raw JSONC
+// data in place, preserving comments, key ordering and formatting. Modified
+// fields are replaced; added elements are inserted as new object entries using
+// the same comment-preserving path as the `add element` command — avoiding the
+// whole-file rewrite that a full Save would cause. The caller must have checked
+// ReverseSurgicallyPatchable(cs); m supplies the resolved values of added
+// elements.
+func ApplyReverseSurgical(cs *ChangeSet, m *model.BausteinsichtModel, data []byte) ([]byte, error) {
+	flat, err := model.FlattenElements(m)
+	if err != nil {
+		return nil, err
+	}
+	for _, ch := range cs.DrawioElementChanges {
+		switch ch.Type {
+		case Modified:
+			data, err = model.PatchValue(data, elementFieldPath(ch.ID, ch.Field),
+				`"`+jsonEscapeString(ch.NewValue)+`"`)
+		case Added:
+			data, err = insertAddedElement(data, ch.ID, flat)
+		default:
+			return nil, fmt.Errorf("reverse change for %q is not surgically patchable", ch.ID)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return data, nil
+}
+
+// insertAddedElement inserts the element with the given dot-path id (looked up
+// in flat) as a new entry in the enclosing "model" object of data, preserving
+// comments and key order. Top-level IDs go into "model"; nested IDs into the
+// parent's "children" object.
+func insertAddedElement(data []byte, id string, flat map[string]*model.Element) ([]byte, error) {
+	elem, ok := flat[id]
+	if !ok {
+		return nil, fmt.Errorf("added element %q not found in model", id)
+	}
+	parts := strings.Split(id, ".")
+	objectPath := []string{"model"}
+	for i := 0; i < len(parts)-1; i++ {
+		objectPath = append(objectPath, parts[i], "children")
+	}
+	leaf := parts[len(parts)-1]
+	// "model" → leaf is depth 2; each nesting level adds 2 (element + "children").
+	depth := 2 * len(parts)
+	elemJSON := model.MarshalElementJSON(*elem, depth)
+	return model.InsertObjectEntry(data, objectPath, leaf, elemJSON)
 }

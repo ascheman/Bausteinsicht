@@ -321,14 +321,13 @@ func saveModel(path string, m *model.BausteinsichtModel, result *bsync.SyncResul
 		return nil
 	}
 
-	if result.Changes != nil {
-		ops, patchable := bsync.ReversePatchOps(result.Changes)
-		if patchable && len(ops) > 0 {
-			if err := model.PatchSave(path, ops); err == nil {
-				return nil
-			}
-			// PatchSave failed — fall through to full Save.
+	if result.Changes != nil && bsync.ReverseSurgicallyPatchable(result.Changes) {
+		if err := model.PatchInsert(path, func(data []byte) ([]byte, error) {
+			return bsync.ApplyReverseSurgical(result.Changes, m, data)
+		}); err == nil {
+			return nil
 		}
+		// Surgical patch failed — fall through to full Save.
 	}
 
 	return model.Save(path, m)
