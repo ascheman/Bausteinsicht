@@ -92,6 +92,7 @@ func setupProjectWithCommentVariety(t *testing.T, bin, dir string) (modelPath, d
 
 func TestJSONCCommentPreservation(t *testing.T) {
 	t.Run("ReverseSync", testCommentPreservationReverseSync)
+	t.Run("ReverseSyncAddedElement", testCommentPreservationReverseSyncAddedElement)
 	t.Run("AddElement", testCommentPreservationAddElement)
 	t.Run("AddElementMixedComments", testCommentPreservationAddElementMixed)
 	t.Run("TwoSequentialAdds", testCommentPreservationTwoSequentialAdds)
@@ -150,6 +151,68 @@ func testCommentPreservationReverseSync(t *testing.T) {
 	}
 	if m.Model["customer"].Title != "Customer Renamed" {
 		t.Errorf("customer.Title = %q, want %q (reverse sync did not apply)", m.Model["customer"].Title, "Customer Renamed")
+	}
+
+	assertCommentVarietyPreserved(t, modelPath, lineComments)
+}
+
+// testCommentPreservationReverseSyncAddedElement covers the reverse-sync path
+// for a NEWLY ADDED draw.io element (not just a field edit). The add path used
+// to bail out of surgical patching and rewrite the whole JSONC file, destroying
+// comments, key order and trailing commas. A minimal-diff insert must preserve
+// them — the same guarantee the `add element` command already gives.
+func testCommentPreservationReverseSyncAddedElement(t *testing.T) {
+	bin := buildBinary(t)
+	dir := t.TempDir()
+	modelPath, drawioPath, lineComments := setupProjectWithCommentVariety(t, bin, dir)
+
+	doc, err := drawio.LoadDocument(drawioPath)
+	if err != nil {
+		t.Fatalf("LoadDocument: %v", err)
+	}
+	var page *drawio.Page
+	for _, p := range doc.Pages() {
+		if p.FindElement("customer") != nil {
+			page = p
+			break
+		}
+	}
+	if page == nil {
+		t.Fatal("'customer' page not found after init")
+	}
+
+	// A user draws a brand-new element in draw.io and tags it with a
+	// bausteinsicht_id + kind (vortrag's reproduction scenario).
+	if err := page.CreateElement(drawio.ElementData{
+		ID:     "feedbackservice",
+		Kind:   "system",
+		Title:  "Feedback Service",
+		X:      40,
+		Y:      440,
+		Width:  120,
+		Height: 60,
+	}, ""); err != nil {
+		t.Fatalf("CreateElement: %v", err)
+	}
+	if err := drawio.SaveDocument(drawioPath, doc); err != nil {
+		t.Fatalf("SaveDocument: %v", err)
+	}
+
+	out, code := runCLIAllowFail(t, bin, dir, "sync")
+	if code != 0 {
+		t.Fatalf("sync failed: exit %d\n%s", code, out)
+	}
+
+	m, err := model.Load(modelPath)
+	if err != nil {
+		t.Fatalf("model.Load after sync: %v", err)
+	}
+	el, ok := m.Model["feedbackservice"]
+	if !ok {
+		t.Fatal("feedbackservice was not added to the model by reverse sync")
+	}
+	if el.Title != "Feedback Service" {
+		t.Errorf("feedbackservice.Title = %q, want %q", el.Title, "Feedback Service")
 	}
 
 	assertCommentVarietyPreserved(t, modelPath, lineComments)
