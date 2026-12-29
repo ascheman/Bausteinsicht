@@ -1602,6 +1602,13 @@ Computes a layered layout for every page of the draw.io diagram and writes the e
 
 Refits the title, technology and description text fields of elements to their shape, for diagrams where a shape was widened by hand in draw.io and its text fields kept their old, narrower width and clipped the text (#881).
 
+[NOTE]
+====
+Since draw.io 33.0.2 a text field can follow its shape on resize via the `pinX`/`pinY` style keys: Bausteinsicht pins the fields of newly synced elements, and `repair-boxes` adds the pins to diagrams made before them (#882).
+Older draw.io ignores the pins, so `repair-boxes` also stays the way to refit the text widths after a manual resize there.
+An earlier `childLayout=stackLayout` attempt was rejected because draw.io re-flows and destroys the fixed cells on any interaction; the investigation is in the draw.io discussion https://github.com/jgraph/drawio/discussions/5919.
+====
+
 **Flags:**
 
 [cols="2,3,1,1"]
@@ -1615,8 +1622,8 @@ Refits the title, technology and description text fields of elements to their sh
 
 **Behavior:**
 
-* **What it changes.** Each element's text cells are set to the width of their shape and then re-fitted in height (the title and technology wrap and grow, the description keeps its height; see the synchronization specification, "Long text", #718). The model, the element positions and all unrelated diagram content are left untouched.
-* **Only widens, grows a shape only when needed.** A text cell that already spans its shape and holds its text is left as it is, so the command is idempotent and running it on a well-formed diagram reports `All element text fields already fit their shapes`. A shape is grown vertically only when the text still needs more room at the full width; the report names how many shapes grew and warns to check for overlap with neighbouring elements.
+* **What it changes.** Each element's text cells are set to the width of their shape and then re-fitted in height (the title and technology wrap and grow, the description keeps its height; see the synchronization specification, "Long text", #718). It also adds the `pinX`/`pinY` keys where missing, so the text follows the shape on later resizes in draw.io >= 33.0.2 (#882). The model, the element positions and all unrelated diagram content are left untouched.
+* **Only widens, grows a shape only when needed.** A text cell that already spans its shape, holds its text and carries the pins is left as it is, so the command is idempotent and running it on a well-formed diagram reports `All element text fields already fit their shapes`. A shape is grown vertically only when the text still needs more room at the full width; the report names how many shapes grew and warns to check for overlap with neighbouring elements.
 * **Dry run.** With `--dry-run` the command prints `Would refit ...` for each affected element and writes nothing.
 * **Relation to sync.** Synchronization never refits boxes itself (it preserves the user-adjusted geometry); instead it emits a warning that names the affected elements and points at this command, so the change stays explicit and reviewable. After applying the command, regenerate any exports (`bausteinsicht export`).
 * **No diagram.** If the diagram does not exist, or has no pages, the command fails with exit code `2` and the same message as `layout` (`no diagram yet ...`).
